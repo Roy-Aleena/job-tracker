@@ -178,8 +178,8 @@ const store = {
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 
-const VERSION = '2.1';
-['jt-apps', 'jt-apps2', 'jt-sent', 'jt-sent-att', 'jt-leads'].forEach((k) => { try { localStorage.removeItem(k); } catch {} });
+const VERSION = '2.2';
+['jt-apps', 'jt-apps2', 'jt-apps3', 'jt-sent', 'jt-sent-att', 'jt-leads'].forEach((k) => { try { localStorage.removeItem(k); } catch {} });
 /* ===== Dates (local time) ===== */
 const ymd = (ms) => { const d = new Date(Number(ms)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const today = () => ymd(Date.now());
@@ -223,7 +223,12 @@ function bodyText(p) {
   const walk = (x) => { if (!x) return; if (x.mimeType === 'text/plain' && x.body?.data && !plain) plain = b64(x.body.data); else if (x.mimeType === 'text/html' && x.body?.data && !html) html = b64(x.body.data); (x.parts || []).forEach(walk); };
   walk(p);
   const t = plain || html.replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/p>|<\/div>/gi, ' ').replace(/<[^>]+>/g, ' ');
-  return decode(t.replace(/https?:\/\/\S+/g, ' ').slice(0, 3000)).slice(0, 400);
+  return decode(t.replace(/https?:\/\/\S+/g, ' ').slice(0, 4000)).slice(0, 900);
+}
+function bodyAfterSnippet(body, snippet) {
+  const tail = (snippet || '').slice(-25);
+  const i = tail.length > 10 ? body.indexOf(tail) : -1;
+  return (i >= 0 ? body.slice(i + tail.length) : body).trim().slice(0, 550);
 }
 async function loadThreads(q, max, cacheKey, withBody = false) {
   const cache = store.get(cacheKey, {});
@@ -236,7 +241,7 @@ async function loadThreads(q, max, cacheKey, withBody = false) {
       const th = await gmail('threads/' + t.id, withBody ? {format: 'full'} : {format: 'metadata', metadataHeaders: ['Subject', 'From', 'To']});
       cache[t.id] = {
         historyId: t.historyId,
-        msgs: (th.messages || []).map((m) => { const f = parseFrom(header(m, 'From')); return {id: m.id, ms: Number(m.internalDate), from: f.email, name: f.name, to: parseFrom(header(m, 'To')).email, toName: parseFrom(header(m, 'To')).name, subject: decode(header(m, 'Subject')), snippet: decode(m.snippet), body: withBody && f.email !== myEmail ? bodyText(m.payload) : ''}; }),
+        msgs: (th.messages || []).map((m) => { const f = parseFrom(header(m, 'From')); return {id: m.id, ms: Number(m.internalDate), from: f.email, name: f.name, to: parseFrom(header(m, 'To')).email, toName: parseFrom(header(m, 'To')).name, subject: decode(header(m, 'Subject')), snippet: decode(m.snippet), body: withBody && f.email !== myEmail ? bodyAfterSnippet(bodyText(m.payload), decode(m.snippet)) : ''}; }),
       };
       $('sync').textContent = `Reading emails… ${++done}`;
       if (done % 20 === 0) store.set(cacheKey, cache); // save progress so a retry picks up where it stopped
@@ -300,7 +305,7 @@ function companyOf(m) {
   const self = m.from === myEmail;
   const addr = self ? m.to : m.from;
   const [local, dom = ''] = addr.split('@');
-  let n = self ? '' : m.name.replace(/^.* (?:from|at) /i, '').replace(/^(myworkday|workday\.do-not-reply)\s+/i, '').replace(/\s+(talent acquisition( team)?|hiring team|talent team|people team|recruiting( team)?|careers|jobs|notifications?|hr)$/i, '').trim();
+  let n = self ? '' : m.name.replace(/^.* (?:from|at) /i, '').replace(/^(myworkday|workday\.do-not-reply)\s+/i, '').replace(/\s+(human resources|talent acquisition( team)?|hiring team|talent team|people team|recruiting( team)?|careers|jobs|notifications?|hr)$/i, '').trim();
   if (n && GENERIC.test(n)) n = '';
   const KNOWN = {ghr: 'Bank of America', fmr: 'Fidelity', dell: 'Dell', att: 'AT&T', hpe: 'Hewlett Packard Enterprise', ibm: 'IBM', tmobile: 'T-Mobile', homedepot: 'The Home Depot', paypal: 'PayPal'};
   if (n && n === n.toLowerCase()) n = KNOWN[n] || cap(n);
@@ -313,12 +318,12 @@ function companyOf(m) {
   if (!n) n = textCompany(m.snippet);
   return n || 'Unknown';
 }
-const reqOf = (t) => (t.match(/\b(JR\d{5,}|R-?\d{4}-\d+|R-?\d{5,}|REQ\d+|\d{5,8})\b/i) || [])[1] || '';
+const reqOf = (t) => (t.match(/(?:job|req(?:uisition)?|posting)\s*(?:number|no\.?|id|#)?\s*[:#]?\s*([A-Z]{0,3}-?\d{4,12})\b/i) || t.match(/\b(JR\d{5,}|R-?\d{4}-\d+|R-?\d{5,}|REQ\d+|\d{5,10})\b/i) || [])[1] || '';
 function roleOf(subj, t) {
   const sp = [/^(?:JR|REQ|R)?\d{4,}\s+(.+?)\s+[-–]\s+Thanks for your interest/i, /\((.+?)\s*[-–]\s*(?:JR|REQ|R)?\d{4,}\)\s*$/i, /application for (?:the )?(.+?)\s*[-–]\s*(?:JR|REQ|R)?-?\d{4,}\)?$/i, /applying to [^-–|]+? [-–] (.+)$/i, /application for (?!the |a |an )[^-–|]+? [-–] (.+)$/i];
   for (const p of sp) { const x = subj.match(p); if (x && x[1].length < 80 && !/^[\d\s#-]+$/.test(x[1])) return cleanRole(x[1]); }
   const ps = [/Position:\s*(.+?)\s+(?:Job (?:Number|ID)|Req|Location|Application Date)\b/i, /(?:for|to) the position:? (.+?)(?: - \d| \(\d|\s+\.(?:\s|$)|\.\s)/i, /Application Received\s*[-–:]\s*(?:R-?\d+\s+)?(.+?)(?: \||$)/i, /Update on .+?['’]s (.+?) Role\b/i, /interest in (.+?) \((?:ID|Job ID|Req)/i, /role of (.+?) - \d/i, /Application Received for (.+?)(?: \||$)/i, /position of (?:\d+ )?(.+?)\s*[.(]/i, /(?:for|in) the (?:position of )?(.+?) (?:role|position|job|opening|opportunity)\b/i, /application for (?:the )?(.+?) (?:job|position|was|is)\b/i, /interest in (?:our position, )?(.+?) - R?\d/i];
-  for (const p of ps) { const x = t.match(p); if (x && x[1].length < 90 && !/^(a|an|the|this|your|our|a new|following|position)$/i.test(x[1].trim())) return cleanRole(x[1]); }
+  for (const p of ps) { const x = t.match(p); if (x && x[1].length < 90) { const r = cleanRole(x[1]); if (r && !/^(a|an|the|this|your|our|a new|following|position|listed below|below|above|mentioned( above| below)?|listed above)$/i.test(r)) return r; } }
   return '';
 }
 const FREE_MAIL = /^(gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|me|aol|proton|protonmail|pm|gmx|zoho|rediffmail)\./i;
@@ -443,7 +448,8 @@ function buildApplications(threads, sentThreads = [], ai = {}, fixes = getFixes(
     const company = (fixes.senders[m.from] && fixes.senders[m.from].company) || (A && A.c) || (m.sent ? sentCompany(m) : companyOf(m)), ck = norm(company);
     const full = (t + ' | ' + (m.body || '')).toLowerCase();
     const req = (A && A.j ? A.j.replace(/\s+/g, '').toUpperCase() : '') || reqOf(t);
-    const role = A ? cleanRole(A.r) : m.sent ? sentRole(m, t) : (roleOf(m.subject, t) || roleOf('', m.body || ''));
+    const nearReq = (txt) => { if (!req) return ''; const x = (txt || '').match(new RegExp('([A-Z][^.|!?:]{2,90}?)\\s+(?:\\(|#)?' + req.replace(/[^A-Za-z0-9-]/g, '') + '\\b')); return x && !/application|job number|requisition/i.test(x[1]) ? cleanRole(x[1]) : ''; };
+    const role = A ? cleanRole(A.r) : m.sent ? sentRole(m, t) : (roleOf(m.subject, t) || nearReq(m.body) || nearReq(m.snippet) || roleOf('', m.body || ''));
     const s = m.sent ? 'Applied' : A ? (A.s || 'Applied') : statusOf(full, m.subject);
     const isNew = m.sent || (A ? A.k === 'application' : s === 'Applied');
     const roleKey = role && ck + '@' + norm(role), reqKey = req && ck + '#' + req.toUpperCase();
@@ -563,7 +569,7 @@ async function sync() {
   try {
     $('sync').textContent = 'Checking your inbox…';
     myEmail = (await gmail('profile')).emailAddress.toLowerCase(); store.set('jt-email', myEmail);
-    const [a, l, sw, sa] = await Promise.all([loadThreads(APPS_QUERY, MAX_APPS, 'jt-apps3', true), loadThreads(LEADS_QUERY, MAX_LEADS, 'jt-leads2'), loadThreads(SENT_WORDS_QUERY, MAX_SENT, 'jt-sent2', true), loadThreads(SENT_ATTACH_QUERY, MAX_SENT, 'jt-sent-att2', true)]);
+    const [a, l, sw, sa] = await Promise.all([loadThreads(APPS_QUERY, MAX_APPS, 'jt-apps4', true), loadThreads(LEADS_QUERY, MAX_LEADS, 'jt-leads2'), loadThreads(SENT_WORDS_QUERY, MAX_SENT, 'jt-sent2', true), loadThreads(SENT_ATTACH_QUERY, MAX_SENT, 'jt-sent-att2', true)]);
     const att = new Set(sa.map((t) => t.id)), sent = [...sa, ...sw.filter((t) => !att.has(t.id))].map((t) => ({...t, att: att.has(t.id)}));
     leads = buildLeads(l); window.lastData = {a, sent};
     applications = buildApplications(a, sent, store.get('jt-ai', {})); render();
