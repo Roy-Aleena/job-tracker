@@ -61,6 +61,13 @@ td a{color:inherit}
 .stamp .t{font-size:11px;line-height:1.2;text-align:center;margin-top:2px}
 .side{position:fixed;top:0;right:0;height:100%;width:min(380px,92vw);background:var(--card);border-left:1px solid var(--line);z-index:30;padding:calc(20px + env(safe-area-inset-top)) 18px 20px;overflow:auto;transform:translateX(100%);transition:transform .25s ease}
 .side.open{transform:none;box-shadow:-10px 0 30px rgba(0,0,0,.2)}
+.fl{display:flex;flex-direction:column;gap:4px;margin-top:12px;font-size:13px;color:var(--muted)}
+.fl input,.fl select{font:inherit;font-size:14px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.chk{display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-size:13px}
+.editbtn{background:none;border:0;cursor:pointer;font-size:15px;padding:2px 6px;color:var(--muted)}
+.editbtn:focus-visible{outline:3px solid var(--gold)}
+tr.hid td{opacity:.5}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .side h2{font-family:var(--head);margin:0 0 4px;font-size:22px}
 .side .x{position:absolute;top:calc(14px + env(safe-area-inset-top));right:14px}
 .side ul{list-style:none;padding:0;margin:16px 0 0}
@@ -76,6 +83,7 @@ td a{color:inherit}
   <header>
     <h1>Job Tracker</h1>
     <button class="btn ghost" id="refresh" hidden>Refresh</button>
+    <button class="btn ghost" id="aiOnBtn" hidden title="Set up Chrome's built-in AI on this computer (free and private)">Turn on AI</button>
     <button class="btn ghost" id="ignoreBtn" hidden title="People whose emails from you never count as applications">Ignore list</button>
     <button class="btn ghost" id="signout" hidden>Sign out</button>
     <div class="sync" id="sync"></div>
@@ -108,7 +116,7 @@ td a{color:inherit}
       <div class="tiles" id="tiles"></div>
       <div class="panel"><div class="scroll">
         <table>
-          <thead><tr><th>Company</th><th>Role</th><th>Status</th><th class="hide-sm">Applied</th><th>Last update</th><th>Email</th></tr></thead>
+          <thead><tr><th>Company</th><th>Role</th><th>Status</th><th class="hide-sm">Applied</th><th>Last update</th><th>Email</th><th><span class="sr">Fix</span></th></tr></thead>
           <tbody id="appRows"></tbody>
         </table>
       </div></div>
@@ -128,6 +136,20 @@ td a{color:inherit}
 <button class="stamp" id="stamp" hidden aria-controls="side" aria-expanded="false">
   <span><span class="c" id="todayCount">0</span><span class="t">applied<br>today</span></span>
 </button>
+
+<aside class="side" id="fixPanel" aria-label="Fix this application">
+  <button class="btn ghost x" id="fixClose">Close</button>
+  <h2>Fix this row</h2>
+  <div class="muted" id="fixFrom"></div>
+  <label class="fl">Company<input id="fxCompany" autocomplete="off"></label>
+  <label class="chk"><input type="checkbox" id="fxAllSender" checked> Use this company for every email from this sender</label>
+  <label class="fl">Job title<input id="fxRole" autocomplete="off"></label>
+  <label class="fl">Status<select id="fxStatus"><option>Applied</option><option>Assessment</option><option>Interview</option><option>Offer</option><option>Rejected</option></select></label>
+  <label class="chk"><input type="checkbox" id="fxHide"> Not a job application: hide it</label>
+  <label class="chk"><input type="checkbox" id="fxHideAll"> Also hide every email like this (same sender and subject)</label>
+  <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap"><button class="btn" id="fxSave">Save</button><button class="btn ghost" id="fxReset">Undo my fixes for this row</button></div>
+  <p class="muted" style="margin-top:14px">Your fixes are saved on this computer and reused for similar emails.</p>
+</aside>
 
 <aside class="side" id="side" aria-label="Today's applications">
   <button class="btn ghost x" id="closeSide">Close</button>
@@ -156,7 +178,7 @@ const store = {
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 
-const VERSION = '1.6';
+const VERSION = '2.1';
 ['jt-apps', 'jt-apps2', 'jt-sent', 'jt-sent-att', 'jt-leads'].forEach((k) => { try { localStorage.removeItem(k); } catch {} });
 /* ===== Dates (local time) ===== */
 const ymd = (ms) => { const d = new Date(Number(ms)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -229,7 +251,7 @@ async function loadThreads(q, max, cacheKey, withBody = false) {
 
 /* ===== Classify applications ===== */
 const RANK = {Applied: 1, Assessment: 2, Interview: 3, Rejected: 4, Offer: 5};
-const SKIP = /newsletter|edition|talent network|jobs you may be interested|is hiring|placement services|interview story|thank-you email|employee reviews|upload your photo|advice for|explore opportunities|found a job at|security code|verification code|verify your email|password reset|reset your password|jobs? match your search|jobs you might|recommended jobs|new jobs for you|job alert|interview tips|webinar|newsletter|confirm your identity|sign-?in link|application is incomplete|not fully completed|finish your application|complete your application|a task awaits you/;
+const SKIP = /newsletter|edition|talent network|jobs you may be interested|is hiring|placement services|interview story|thank-you email|employee reviews|upload your photo|advice for|explore opportunities|found a job at|security code|verification code|verify your email|password reset|reset your password|jobs? match your search|jobs you might|recommended jobs|new jobs for you|job alert|interview tips|webinar|newsletter|confirm your identity|sign-?in link|application is incomplete|not fully completed|finish your application|complete your application|a task awaits you|new roles at|roles at|latest .{0,30}jobs|jobs at|new jobs|job opportunities for you|jobs matching/;
 const KEEP = /appl(y|ied|ying|ication)|candidacy|requisition|position|role|pre-? ?screen|interview|assessment|interest in|considering|career opportunit|offer letter/;
 const NOISE = new Set(['mail', 'send', 'email', 'msg', 'notifications', 'notification', 'candidates', 'vssend', 'myworkday', 'nurture', 'icims', 'smartrecruiters', 'ashbyhq', 'successfactors', 'clearcompany', 'applicantemails', 'paycomonline', 'workablemail', 'gmail', 'med', 's', 'usa']);
 const statusOf = (t, subj = '') => {
@@ -246,7 +268,7 @@ const statusOf = (t, subj = '') => {
 };
 const cleanRole = (r) => {
   let x = (r || '').trim(), prev;
-  do { prev = x; x = x.replace(/^(of|for|the|our|your|a|an|position|role|job)\s+/i, '').replace(/^[#\[(]?(?:JR|REQ|R)?-?\d{4,}[\])]?\s*[-–:]?\s*/i, '').trim(); } while (x !== prev);
+  do { prev = x; x = x.replace(/^(of|for|the|our|your|a|an|position|role|job)\s*:?\s+/i, '').replace(/^[#\[(]?(?:JR|REQ|R)?-?\d{4,}[\])]?\s*[-–:]?\s*/i, '').trim(); } while (x !== prev);
   return x.replace(/\s*[-–,]\s*(?:JR|REQ|R)?-?\d{4,}\)?$/i, '').replace(/\s+\.$/, '').trim();
 };
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -278,7 +300,7 @@ function companyOf(m) {
   const self = m.from === myEmail;
   const addr = self ? m.to : m.from;
   const [local, dom = ''] = addr.split('@');
-  let n = self ? '' : m.name.replace(/^.* (?:from|at) /i, '').replace(/^(myworkday|workday\.do-not-reply)\s+/i, '').replace(/\s+(talent acquisition( team)?|hiring team|talent team|recruiting( team)?|careers|jobs)$/i, '').trim();
+  let n = self ? '' : m.name.replace(/^.* (?:from|at) /i, '').replace(/^(myworkday|workday\.do-not-reply)\s+/i, '').replace(/\s+(talent acquisition( team)?|hiring team|talent team|people team|recruiting( team)?|careers|jobs|notifications?|hr)$/i, '').trim();
   if (n && GENERIC.test(n)) n = '';
   const KNOWN = {ghr: 'Bank of America', fmr: 'Fidelity', dell: 'Dell', att: 'AT&T', hpe: 'Hewlett Packard Enterprise', ibm: 'IBM', tmobile: 'T-Mobile', homedepot: 'The Home Depot', paypal: 'PayPal'};
   if (n && n === n.toLowerCase()) n = KNOWN[n] || cap(n);
@@ -320,7 +342,83 @@ function sentCompany(m) {
   return textCompany(m.subject) || (at && at[1]) || textCompany(m.snippet) || m.toName || m.to;
 }
 const sentRole = (m, t) => roleOf(m.subject, t) || roleOf('', m.body || '') || ((t.match(/(?:position|role|opening) (?:of|for) (?:the )?([A-Z][^.,;|]{2,60}?)(?:\s+(?:at|with|position|role)\b|[.,;|]|$)/) || [])[1] || '').trim() || m.subject.replace(/^\s*(job )?application( for| -|:)?\s*/i, '').replace(/^\s*applying (for|to) (the )?/i, '').replace(/\s*[-–|]\s*(resume|cv).*$/i, '').trim();
-function buildApplications(threads, sentThreads = []) {
+/* ===== On-device AI (Chrome's built-in model): each email is read once on this computer, results are saved ===== */
+const AI_PROMPT = `You sort a job seeker's emails. Return one result for every input email, with the same id.
+kind:
+- "application": confirms the person submitted an application for a job (thank you for applying, application received, successfully submitted).
+- "update": news about an application already submitted: rejection, position filled or closed, interview invitation or scheduling, assessment or coding test, offer, or a request for more information.
+- "other": anything else: job alerts or recommended jobs, newsletters, marketing, career events, sign-in, password or verification emails, reminders to finish an incomplete application, recruiters pitching a job the person has not applied to.
+company: the hiring company's usual name (for example "Bank of America", "Fidelity", "AT&T"). Never a hiring platform (Workday, Greenhouse, Lever, Ashby, iCIMS, SmartRecruiters, Indeed, LinkedIn, Y Combinator, Paycom, ADP) and never a department ("Human Resources", "Talent Acquisition", "People Team").
+role: the job title only, without job numbers, locations or labels like "Position:". If several jobs are listed, give the first. Empty string if no job is named.
+jobId: the requisition or job number if one is shown, else empty string.
+status: "Applied" for confirmations. For updates: "Rejected", "Interview", "Assessment" or "Offer"; "Applied" if it only asks for information. A general line such as "due to high volume we may not reply to everyone" is not a rejection, and "we may contact you to schedule an interview" is not an interview.`;
+const AI_SCHEMA = {type: 'array', items: {type: 'object', additionalProperties: false, required: ['id', 'kind', 'company', 'role', 'jobId', 'status'], properties: {
+  id: {type: 'string'}, kind: {type: 'string', enum: ['application', 'update', 'other']}, company: {type: 'string'}, role: {type: 'string'}, jobId: {type: 'string'},
+  status: {type: 'string', enum: ['Applied', 'Assessment', 'Interview', 'Offer', 'Rejected']}}}};
+const AI_OPTS = {expectedInputs: [{type: 'text', languages: ['en']}], expectedOutputs: [{type: 'text', languages: ['en']}]};
+const AI_BATCH = 6;
+let aiBase = null;
+async function aiState() {
+  if (!('LanguageModel' in self)) return 'unavailable';
+  try { return await LanguageModel.availability(AI_OPTS); } catch { return 'unavailable'; }
+}
+function updateAiButton(state) { $('aiOnBtn').hidden = !(state === 'downloadable' || state === 'downloading'); }
+async function aiSession(monitor) {
+  if (!aiBase) aiBase = await LanguageModel.create({...AI_OPTS, initialPrompts: [{role: 'system', content: AI_PROMPT}], ...(monitor ? {monitor} : {})});
+  return aiBase;
+}
+async function aiBatch(base, batch) {
+  const input = batch.map((m) => ({id: m.id, from: (m.name ? m.name + ' ' : '') + '<' + m.from + '>', subject: m.subject, text: (m.snippet + ' ' + (m.body || '')).slice(0, 450)}));
+  const s = await base.clone();
+  try {
+    return JSON.parse(await s.prompt('Sort these emails:\n' + JSON.stringify(input), {responseConstraint: AI_SCHEMA}));
+  } catch (e) {
+    if (batch.length > 1 && /quota|large|exceed|long/i.test((e.name || '') + ' ' + (e.message || ''))) { // too much text at once: split it
+      const h = Math.ceil(batch.length / 2);
+      return [...await aiBatch(base, batch.slice(0, h)), ...await aiBatch(base, batch.slice(h))];
+    }
+    if (e instanceof SyntaxError) return [];
+    throw e;
+  } finally { try { s.destroy(); } catch {} }
+}
+async function runAI(cands, onProgress) {
+  const cache = store.get('jt-ai', {});
+  const state = await aiState();
+  updateAiButton(state);
+  if (state === 'unavailable') return {cache, note: 'Rules + your fixes (on-device AI isn\'t available on this computer)'};
+  if (state !== 'available') return {cache, note: 'Tap "Turn on AI" for on-device AI'};
+  const todo = cands.filter((m) => !cache[m.id]).sort((a, b) => b.ms - a.ms); // newest first
+  let done = 0;
+  try {
+    const base = await aiSession();
+    for (let i = 0; i < todo.length; i += AI_BATCH) {
+      const batch = todo.slice(i, i + AI_BATCH);
+      $('sync').textContent = `AI reading emails on this computer… ${done} of ${todo.length}`;
+      const res = await aiBatch(base, batch);
+      const ids = new Set(batch.map((m) => m.id));
+      for (const x of Array.isArray(res) ? res : []) if (x && ids.has(x.id)) cache[x.id] = {k: x.kind, c: x.company || '', r: x.role || '', j: x.jobId || '', s: x.status || 'Applied'};
+      for (const m of batch) if (!cache[m.id]) cache[m.id] = {k: '?'}; // model skipped it: use rules, don't retry forever
+      done += batch.length;
+      if (done % 48 < AI_BATCH) { store.set('jt-ai', cache); if (onProgress) onProgress(cache); }
+    }
+  } catch (e) {
+    store.set('jt-ai', cache);
+    return {cache, note: `AI paused (${String(e.message || e).slice(0, 60)}) · ${todo.length - done} emails left for next Refresh`};
+  }
+  store.set('jt-ai', cache);
+  return {cache, note: 'AI on'};
+}
+/* ===== Your fixes: corrections you make are remembered and reused ===== */
+const shapeOf = (s) => (s || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 4).join(' '); // first words of the subject
+const getFixes = () => ({senders: {}, shapes: {}, rows: {}, ...store.get('jt-fixes', {})});
+function applyRowFix(g, fixes) {
+  const f = fixes.rows[g.firstId];
+  if (!f) return {...g, hidden: false};
+  // a status you set stays until a newer email changes the status
+  const status = f.status && (!f.statusAt || f.statusAt === g.status) ? f.status : g.status;
+  return {...g, company: f.company || g.company, role: f.role || g.role, status, hidden: !!f.hide};
+}
+function buildApplications(threads, sentThreads = [], ai = {}, fixes = getFixes()) {
   // Each email counts on its own: Gmail can stack several applications (same subject) into one thread.
   const groups = new Map(), alias = new Map(), latestByCompany = new Map();
   const msgs = [], seen = new Set(), ignore = ignoreList();
@@ -337,10 +435,17 @@ function buildApplications(threads, sentThreads = []) {
   for (const m of msgs) {
     const t = m.subject + ' | ' + m.snippet, lt = t.toLowerCase();
     const linked = !m.sent && byThread.get(m.tid);
-    if (!m.sent && !linked && (SKIP.test(lt) || !KEEP.test(lt))) continue;
-    const company = m.sent ? sentCompany(m) : companyOf(m), ck = norm(company);
+    const shape = m.from + '|' + shapeOf(m.subject);
+    if (!m.sent && fixes.shapes[shape] && fixes.shapes[shape].hide) continue; // you said emails like this aren't applications
+    const A0 = !m.sent ? ai[m.id] : null, A = A0 && A0.k !== '?' ? A0 : null; // what the AI read in this email, if anything
+    if (A) { if (A.k === 'other') continue; }
+    else if (!m.sent && !linked && (SKIP.test(lt) || !KEEP.test(lt))) continue;
+    const company = (fixes.senders[m.from] && fixes.senders[m.from].company) || (A && A.c) || (m.sent ? sentCompany(m) : companyOf(m)), ck = norm(company);
     const full = (t + ' | ' + (m.body || '')).toLowerCase();
-    const req = reqOf(t), role = m.sent ? sentRole(m, t) : (roleOf(m.subject, t) || roleOf('', m.body || '')), s = m.sent ? 'Applied' : statusOf(full, m.subject);
+    const req = (A && A.j ? A.j.replace(/\s+/g, '').toUpperCase() : '') || reqOf(t);
+    const role = A ? cleanRole(A.r) : m.sent ? sentRole(m, t) : (roleOf(m.subject, t) || roleOf('', m.body || ''));
+    const s = m.sent ? 'Applied' : A ? (A.s || 'Applied') : statusOf(full, m.subject);
+    const isNew = m.sent || (A ? A.k === 'application' : s === 'Applied');
     const roleKey = role && ck + '@' + norm(role), reqKey = req && ck + '#' + req.toUpperCase();
     const keys = [reqKey, roleKey].filter(Boolean);
     const last = groups.get(latestByCompany.get(ck));
@@ -356,7 +461,7 @@ function buildApplications(threads, sentThreads = []) {
     const link = `https://mail.google.com/mail/u/0/#all/${m.id || m.tid}`;
     let g = groups.get(key);
     if (m.sent) byThread.set(m.tid, key);
-    if (!g) { g = {key, company, role: role || '', subj: m.subject, status: 'Applied', rank: 0, appliedMs: m.ms, updatedMs: m.ms, link, fresh: s === 'Applied', via: m.sent ? 'email' : '', req}; groups.set(key, g); }
+    if (!g) { g = {key, company, role: role || '', subj: m.subject, status: 'Applied', rank: 0, appliedMs: m.ms, updatedMs: m.ms, link, firstId: m.id, from: m.from, shape, fresh: isNew, via: m.sent ? 'email' : '', req}; groups.set(key, g); }
     keys.forEach((k) => alias.set(k, key));
     if (RANK[s] > g.rank) { g.status = s; g.rank = RANK[s]; }
     if (m.ms >= g.updatedMs) { g.updatedMs = m.ms; g.link = link; }
@@ -364,7 +469,7 @@ function buildApplications(threads, sentThreads = []) {
     if (!g.req && req) g.req = req;
     if (!linked) latestByCompany.set(ck, key);
   }
-  return [...groups.values()].map((g) => ({...g, role: g.role || g.subj, applied: ymd(g.appliedMs), updated: ymd(g.updatedMs)})).sort((a, b) => b.updatedMs - a.updatedMs);
+  return [...groups.values()].map((g) => ({...g, role: g.role || g.subj, applied: ymd(g.appliedMs), updated: ymd(g.updatedMs)})).map((g) => applyRowFix({...g, orig: {company: g.company, role: g.role, status: g.status}}, fixes)).sort((a, b) => b.updatedMs - a.updatedMs);
 }
 function buildLeads(threads) {
   const SK = /looking for a new job|employee reviews|your application|thanks for applying/i;
@@ -389,10 +494,11 @@ function el(tag, props = {}, ...kids) { const e = document.createElement(tag); O
 const linkTd = (href) => el('td', {}, el('a', {href, target: '_blank', rel: 'noopener', textContent: 'Open'}));
 
 function render() {
-  const inDates = applications.filter((a) => inRange(a.applied));
+  const hiddenN = applications.filter((a) => a.hidden).length;
+  const inDates = applications.filter((a) => inRange(a.applied) && !a.hidden);
   const counts = {All: inDates.length};
   for (const s of Object.keys(RANK)) counts[s] = inDates.filter((a) => a.status === s).length;
-  const tiles = [['', 'All', 'Applications', ''], ['Applied', 'Applied', 'Waiting to hear', ''], ['Assessment', 'Assessment', 'Assessment', 'warn'], ['Interview', 'Interview', 'Interview', 'warn'], ['Offer', 'Offer', 'Offer', 'ok'], ['Rejected', 'Rejected', 'Rejected', 'bad']];
+  const tiles = [['', 'All', 'Applications', ''], ['Applied', 'Applied', 'Applied', ''], ['Assessment', 'Assessment', 'Assessment', 'warn'], ['Interview', 'Interview', 'Interview', 'warn'], ['Offer', 'Offer', 'Offer', 'ok'], ['Rejected', 'Rejected', 'Rejected', 'bad']];
   $('tiles').replaceChildren(...tiles.map(([st, k, label, cls]) => {
     const b = el('button', {className: 'tile ' + cls}, el('div', {className: 'l', textContent: label}), el('div', {className: 'n', textContent: counts[k]}));
     b.setAttribute('aria-pressed', String(ui.status === st));
@@ -400,13 +506,15 @@ function render() {
     return b;
   }));
 
-  const rows = inDates.filter((a) => (!ui.status || a.status === ui.status) && matchQ(a.company, a.role));
-  $('appRows').replaceChildren(...(rows.length ? rows.map((a) => el('tr', {},
+  const rows = [...inDates, ...(ui.showHidden ? applications.filter((a) => a.hidden && inRange(a.applied)) : [])].filter((a) => (!ui.status || a.status === ui.status) && matchQ(a.company, a.role));
+  const fixTd = (a) => { const b = el('button', {className: 'editbtn', textContent: '✏️', title: 'Fix this row'}); b.setAttribute('aria-label', 'Fix ' + a.company); b.onclick = () => openFix(a); return el('td', {}, b); };
+  $('appRows').replaceChildren(...(rows.length ? rows.map((a) => el('tr', {className: a.hidden ? 'hid' : ''},
     el('td', {}, a.company, ...(a.via === 'email' ? [el('div', {className: 'muted', textContent: 'Emailed by you'})] : [])), el('td', {textContent: a.role}),
-    el('td', {}, el('span', {className: 'st st-' + a.status, textContent: a.status === 'Applied' ? 'Waiting' : a.status})),
-    el('td', {className: 'hide-sm', textContent: nice(a.applied)}), el('td', {textContent: nice(a.updated)}), linkTd(a.link)))
-    : [el('tr', {}, el('td', {colSpan: 6, className: 'empty', textContent: applications.length ? 'No applications in these dates. Pick a wider range or tap All.' : 'No application emails found yet.'}))]));
+    el('td', {}, el('span', {className: 'st st-' + a.status, textContent: a.status})),
+    el('td', {className: 'hide-sm', textContent: nice(a.applied)}), el('td', {textContent: nice(a.updated)}), linkTd(a.link), fixTd(a)))
+    : [el('tr', {}, el('td', {colSpan: 7, className: 'empty', textContent: applications.length ? 'No applications in these dates. Pick a wider range or tap All.' : 'No application emails found yet.'}))]));
 
+  if (hiddenN) { const b = el('button', {className: 'editbtn', textContent: ui.showHidden ? `Hide the ${hiddenN} hidden rows` : `${hiddenN} hidden · show`}); b.onclick = () => { ui.showHidden = !ui.showHidden; render(); }; $('appRows').append(el('tr', {}, el('td', {colSpan: 7}, b))); }
   const lr = leads.filter((l) => inRange(l.date) && matchQ(l.company, l.role, l.source));
   $('leadRows').replaceChildren(...(lr.length ? lr.map((l) => el('tr', {},
     el('td', {textContent: nice(l.date)}), el('td', {textContent: l.company}), el('td', {textContent: l.role}),
@@ -414,7 +522,7 @@ function render() {
     : [el('tr', {}, el('td', {colSpan: 5, className: 'empty', textContent: 'No job leads in these dates.'}))]));
 
   const t = today();
-  const todays = applications.filter((a) => a.applied === t && a.fresh !== false);
+  const todays = applications.filter((a) => a.applied === t && a.fresh !== false && !a.hidden);
   $('todayCount').textContent = todays.length;
   $('todayDate').textContent = new Date().toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'}) + ` · ${todays.length} application${todays.length === 1 ? '' : 's'} sent`;
   $('todayList').replaceChildren(...(todays.length ? todays.map((a) => el('li', {}, el('b', {textContent: a.company}), el('span', {className: 'muted', textContent: a.role})))
@@ -444,23 +552,31 @@ document.querySelectorAll('.tab').forEach((b) => b.onclick = () => {
 const side = (open) => { $('side').classList.toggle('open', open); $('stamp').setAttribute('aria-expanded', String(open)); };
 $('stamp').onclick = () => side(!$('side').classList.contains('open'));
 $('closeSide').onclick = () => side(false);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') side(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { side(false); closeFix(); } });
 
 /* ===== Sync ===== */
+let syncing = false;
 async function sync() {
+  if (syncing) return;
+  syncing = true;
   $('error').hidden = true;
   try {
     $('sync').textContent = 'Checking your inbox…';
     myEmail = (await gmail('profile')).emailAddress.toLowerCase(); store.set('jt-email', myEmail);
     const [a, l, sw, sa] = await Promise.all([loadThreads(APPS_QUERY, MAX_APPS, 'jt-apps3', true), loadThreads(LEADS_QUERY, MAX_LEADS, 'jt-leads2'), loadThreads(SENT_WORDS_QUERY, MAX_SENT, 'jt-sent2', true), loadThreads(SENT_ATTACH_QUERY, MAX_SENT, 'jt-sent-att2', true)]);
     const att = new Set(sa.map((t) => t.id)), sent = [...sa, ...sw.filter((t) => !att.has(t.id))].map((t) => ({...t, att: att.has(t.id)}));
-    applications = buildApplications(a, sent); leads = buildLeads(l);
+    leads = buildLeads(l); window.lastData = {a, sent};
+    applications = buildApplications(a, sent, store.get('jt-ai', {})); render();
+    const cands = [], seenIds = new Set();
+    for (const th of [...a, ...sent]) for (const m of th.msgs) if (m.from !== myEmail && !seenIds.has(m.id) && !SKIP.test((m.subject + ' ' + m.snippet).toLowerCase())) { seenIds.add(m.id); cands.push(m); }
+    const ai = await runAI(cands, (cache) => { applications = buildApplications(a, sent, cache); render(); });
+    applications = buildApplications(a, sent, ai.cache);
     store.set('jt-snapshot', {applications, leads, myEmail, at: Date.now()});
-    $('sync').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + ' · v' + VERSION;
+    $('sync').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + ' · ' + ai.note + ' · v' + VERSION;
     render();
   } catch (e) {
     $('error').textContent = e.message; $('error').hidden = false; $('sync').textContent = '';
-  }
+  } finally { syncing = false; }
 }
 /* ===== Google sign-in (kept for about an hour, then one tap) ===== */
 const saveToken = (r) => store.set('jt-token', {t: r.access_token, exp: Date.now() + (Number(r.expires_in || 3600) - 120) * 1000});
@@ -476,6 +592,47 @@ function signIn(prompt) {
   const hint = myEmail || store.get('jt-email', '');
   tokenClient.requestAccessToken(hint && prompt !== 'consent' ? {prompt, login_hint: hint} : {prompt});
 }
+let fixing = null;
+function openFix(a) {
+  fixing = a;
+  $('fixFrom').textContent = a.from ? 'From ' + a.from : '';
+  $('fxCompany').value = a.company; $('fxRole').value = a.role; $('fxStatus').value = a.status;
+  $('fxHide').checked = !!a.hidden; $('fxHideAll').checked = false; $('fxAllSender').checked = true;
+  side(false); $('fixPanel').classList.add('open'); $('fxCompany').focus();
+}
+const closeFix = () => $('fixPanel').classList.remove('open');
+function rebuild() {
+  const fixes = getFixes();
+  if (window.lastData) applications = buildApplications(lastData.a, lastData.sent, store.get('jt-ai', {}), fixes);
+  else applications = applications.map((a) => applyRowFix({...a, ...(a.orig || {})}, fixes));
+  const snap = store.get('jt-snapshot', null); if (snap) store.set('jt-snapshot', {...snap, applications});
+  render();
+}
+$('fixClose').onclick = closeFix;
+$('fxSave').onclick = () => {
+  const a = fixing; if (!a) return;
+  const o = a.orig || a, f = getFixes();
+  const company = $('fxCompany').value.trim(), role = $('fxRole').value.trim(), status = $('fxStatus').value;
+  f.rows[a.firstId] = {company: company !== o.company ? company : '', role: role !== o.role ? role : '', status: status !== o.status ? status : '', statusAt: o.status, hide: $('fxHide').checked};
+  if ($('fxAllSender').checked && company && company !== o.company && a.from) f.senders[a.from] = {company};
+  if ($('fxHide').checked && $('fxHideAll').checked && a.shape) f.shapes[a.shape] = {hide: true};
+  store.set('jt-fixes', f); closeFix(); rebuild();
+};
+$('fxReset').onclick = () => {
+  const a = fixing; if (!a) return;
+  const f = getFixes();
+  delete f.rows[a.firstId]; if (a.from) delete f.senders[a.from]; if (a.shape) delete f.shapes[a.shape];
+  store.set('jt-fixes', f); closeFix(); rebuild();
+};
+$('aiOnBtn').onclick = async () => {
+  $('aiOnBtn').disabled = true;
+  try {
+    await aiSession((m) => m.addEventListener('downloadprogress', (e) => { $('sync').textContent = `Downloading the AI model (one time)… ${Math.round(e.loaded * 100)}%`; }));
+    $('aiOnBtn').hidden = true;
+    if (savedToken()) { token = savedToken(); sync(); } else $('sync').textContent = 'AI ready · tap Refresh';
+  } catch (e) { $('error').textContent = 'Could not turn on on-device AI: ' + e.message; $('error').hidden = false; }
+  finally { $('aiOnBtn').disabled = false; }
+};
 $('ignoreBtn').onclick = () => {
   const v = prompt('Emails you send to these addresses or domains never count as applications (for example family or friends). Separate with commas.\n\nExample: mom@gmail.com, friend@yahoo.com, mycompany.com', store.get('jt-ignore', ''));
   if (v === null) return;
@@ -486,7 +643,7 @@ $('connect').onclick = () => signIn('consent');
 $('refresh').onclick = () => { token = savedToken(); if (token) sync(); else signIn(''); };
 $('signout').onclick = () => {
   if (token) google.accounts.oauth2.revoke(token, () => {});
-  token = null; const cid = store.get('jt-client-id', ''), ign = store.get('jt-ignore', ''); localStorage.clear(); if (cid) store.set('jt-client-id', cid); if (ign) store.set('jt-ignore', ign); location.reload();
+  token = null; const cid = store.get('jt-client-id', ''), ign = store.get('jt-ignore', ''), fx = store.get('jt-fixes', null); localStorage.clear(); if (cid) store.set('jt-client-id', cid); if (ign) store.set('jt-ignore', ign); if (fx) store.set('jt-fixes', fx); location.reload();
 };
 
 window.addEventListener('load', () => {
@@ -510,6 +667,7 @@ window.addEventListener('load', () => {
     else if (store.get('jt-signed-in', false)) { showApp(); if (!store.get('jt-snapshot', null)) render(); $('sync').textContent = ($('sync').textContent ? $('sync').textContent.split(' · ')[0] + ' · ' : '') + 'Tap Refresh to load new emails · v' + VERSION; }
   };
   init();
+  aiState().then(updateAiButton);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 });
 </script>
